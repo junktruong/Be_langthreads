@@ -1,0 +1,203 @@
+--- File: src/all_code.txt ---
+
+
+--- File: src/index.ts ---
+import 'reflect-metadata';
+import { createServer } from './server';
+import { registerDependencies } from './shared/di/register';
+import { container } from 'tsyringe';
+
+async function bootstrap() {
+    registerDependencies(container);
+    const server = await createServer();
+    await server.listen({ port: 8888, host: '0.0.0.0' });
+}
+
+bootstrap();
+  
+
+--- File: src/api/v1/controllers/user.controller.ts ---
+import { FastifyReply, FastifyRequest } from 'fastify';
+import { inject, injectable } from 'tsyringe';
+import { UserService } from '../usecases/user.service';
+import { CreateUserDTO } from '../dto/create-user.dto';
+
+@injectable()
+export class UserController {
+    constructor(@inject(UserService) private userService: UserService) { }
+
+    async create(req: FastifyRequest<{ Body: CreateUserDTO }>, reply: FastifyReply) {
+        const user = await this.userService.createUser(req.body);
+        return reply.status(201).send(user);
+    }
+
+    async getById(req: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply) {
+        const user = await this.userService.getUserById(req.params.id);
+        return reply.send(user);
+    }
+}
+
+
+--- File: src/api/v1/dto/create-user.dto.ts ---
+import { IsEmail, IsNotEmpty } from 'class-validator';
+
+export class CreateUserDTO {
+    @IsEmail()
+    email!: string;
+
+    @IsNotEmpty()
+    name!: string;
+}
+
+
+--- File: src/api/v1/routes/user.routes.ts ---
+import { FastifyInstance } from 'fastify';
+import { container } from 'tsyringe';
+import { UserController } from '../controllers/user.controller';
+
+export async function registerRoutes(app: FastifyInstance) {
+    const controller = container.resolve(UserController);
+
+    app.post('/v1/users', controller.create.bind(controller));
+    app.get('/v1/users/:id', controller.getById.bind(controller));
+}
+
+
+--- File: src/api/v1/usecases/user.service.ts ---
+import { injectable, inject } from 'tsyringe';
+import { UserRepository } from '@/domain/repositories/user-repo';
+import { User } from '@/domain/entities/user';
+import { AppError } from '@/core/errors';
+import { CreateUserDTO } from '../dto/create-user.dto';
+import { randomUUID } from 'crypto';
+
+@injectable()
+export class UserService {
+    constructor(@inject('UserRepository') private userRepo: UserRepository) { }
+
+    async createUser(dto: CreateUserDTO): Promise<User> {
+        const exists = await this.userRepo.findByEmail(dto.email);
+        if (exists) throw new AppError('Email already exists', 409);
+        const user = new User(randomUUID(), dto.email, dto.name);
+        return this.userRepo.save(user);
+    }
+
+    async getUserById(id: string): Promise<User> {
+        const user = await this.userRepo.findById(id);
+        if (!user) throw new AppError('User not found', 404);
+        return user;
+    }
+}
+
+
+--- File: src/core/errors.ts ---
+export class AppError extends Error {
+    constructor(public message: string, public statusCode: number = 500) {
+        super(message);
+    }
+}
+ 
+
+--- File: src/domain/entities/user.ts ---
+export class User {
+    constructor(public id: string, public email: string, public name: string) { }
+}
+
+
+--- File: src/domain/repositories/user-repo.ts ---
+import { User } from '../entities/user';
+
+export interface UserRepository {
+    findById(id: string): Promise<User | null>;
+    findByEmail(email: string): Promise<User | null>;
+    save(user: User): Promise<User>;
+}
+    
+
+--- File: src/infrastructure/persistence/repositories/prisma-user-repo.ts ---
+import { UserRepository } from '../../../domain/repositories/user-repo';
+import { User } from '../../../domain/entities/user';
+import { PrismaClient } from '@prisma/client';
+import { injectable } from 'tsyringe';
+
+@injectable()
+export class PrismaUserRepository implements UserRepository {
+    constructor(private prisma: PrismaClient) { }
+
+    async findById(id: string): Promise<User | null> {
+        const u = await this.prisma.user.findUnique({ where: { id } });
+        return u ? new User(u.id, u.email, u.name) : null;
+    }
+
+    async findByEmail(email: string): Promise<User | null> {
+        const u = await this.prisma.user.findUnique({ where: { email } });
+        return u ? new User(u.id, u.email, u.name) : null;
+    }
+
+    async save(user: User): Promise<User> {
+        const u = await this.prisma.user.create({ data: { id: user.id, email: user.email, name: user.name } });
+        return new User(u.id, u.email, u.name);
+    }
+}
+
+
+--- File: src/server/index.ts ---
+import Fastify, { FastifyInstance } from 'fastify';
+import { registerRoutes } from '../api/v1/routes/user.routes';
+import { errorHandler } from '../shared/middlewares/error-handler';
+import { logger } from '../shared/logger';
+
+export async function createServer(): Promise<FastifyInstance> {
+    const app = Fastify({ logger });
+    await registerRoutes(app);
+    app.setErrorHandler(errorHandler);
+    app.get('/health', async () => ({ status: 'ok' }));
+    return app;
+}
+  
+
+--- File: src/shared/logger.ts ---
+import pino from 'pino';
+import type { FastifyBaseLogger } from 'fastify';
+
+const pinoLogger = pino({
+  transport: { target: 'pino-pretty', options: { colorize: true } }
+});
+
+export const logger = pinoLogger as unknown as FastifyBaseLogger;
+
+
+--- File: src/shared/di/register.ts ---
+import { container } from 'tsyringe';
+import { PrismaClient } from '@prisma/client';
+import { UserRepository } from '../../domain/repositories/user-repo';
+import { PrismaUserRepository } from '../../infrastructure/persistence/repositories/prisma-user-repo';
+import { UserService } from '../../api/v1/usecases/user.service';
+import { UserController } from '../../api/v1/controllers/user.controller';
+
+export function registerDependencies(c = container) {
+    c.registerInstance(PrismaClient, new PrismaClient());
+    c.register<UserRepository>('UserRepository', { useClass: PrismaUserRepository });
+    c.register(UserService, { useClass: UserService });
+    c.register(UserController, { useClass: UserController });
+}
+  
+
+--- File: src/shared/middlewares/error-handler.ts ---
+import { FastifyError, FastifyReply, FastifyRequest, FastifyInstance } from 'fastify';
+import { AppError } from '../../core/errors';
+
+export function errorHandler(
+  this: FastifyInstance,
+  error: FastifyError | AppError,
+  request: FastifyRequest,
+  reply: FastifyReply
+) {
+  if (error instanceof AppError) {
+    return reply.status(error.statusCode).send({ message: error.message });
+  }
+  request.log.error(error);
+  return reply.status(500).send({ message: 'Internal Server Error' });
+}
+
+

@@ -1,0 +1,309 @@
+// prisma/schema.prisma
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// === ENUMS ===
+enum UserRole {
+  user
+  moderator
+  admin
+}
+
+enum VoteType {
+  up
+  down
+}
+
+enum MediaType {
+  image
+  video
+  audio
+  other
+}
+
+// === MODELS ===
+model User {
+  id            String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  username      String      @unique
+  email         String?     @unique
+  password_hash String?
+  avatar_url    String?
+  bio           String?
+  role          UserRole    @default(user)
+  is_vip        Boolean     @default(false)
+  vip_expires_at DateTime?
+  points        BigInt      @default(0)
+  streak        Int         @default(0)
+  metadata      Json        @default("{}")
+  created_at    DateTime    @default(now())
+  updated_at    DateTime    @default(now())
+  deleted_at    DateTime?
+
+  accounts      Account[]
+  words         Word[]
+  sentences     Sentence[]
+  media         Media[]
+  stars         Star[]
+  votes         Vote[]
+  comments      Comment[]
+  progress      UserProgress[]
+  reviews       AdminReview[]
+  notifications Notification[]
+  quotas        UserQuota?
+  auditLogs     AuditLog[]  @relation("audit_actor")
+
+  
+  reports_created   Report[] @relation("reports_reporter")
+  reports_processed Report[] @relation("Report_processor")
+}
+
+model Account {
+  id                  String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id             String   @db.Uuid
+  provider            String
+  provider_account_id String
+  email               String?
+  access_token        String?
+  refresh_token       String?
+  expires_at          DateTime?
+  scopes              String[]
+  metadata            Json     @default("{}")
+  created_at          DateTime @default(now())
+  updated_at          DateTime @default(now())
+
+  user User @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@unique([provider, provider_account_id])
+}
+
+model Word {
+  id               String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  word             String
+  part_of_speech   String?
+  canonical_meaning String?
+  meanings         Json        @default("[]")
+  media_id         String?     @db.Uuid
+  source           String?
+  created_by       String?     @db.Uuid
+  is_verified      Boolean     @default(false)
+  created_at       DateTime    @default(now())
+  updated_at       DateTime    @default(now())
+  deleted_at       DateTime?
+
+  creator User? @relation(fields: [created_by], references: [id], onDelete: SetNull)
+  stars   Star[]
+  tags    WordTag[]
+  sentences SentenceWord[]
+  progress UserProgress[]
+}
+
+model Sentence {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  content      String
+  content_short String?
+  meaning      String?
+  meaning_meta Json     @default("{}")
+  topic_tags   String[]
+  created_by   String?  @db.Uuid
+  is_bot       Boolean  @default(false)
+  media_id     String?  @db.Uuid
+  language     String   @default("en")
+  is_flagged   Boolean  @default(false)
+  created_at   DateTime @default(now())
+  updated_at   DateTime @default(now())
+  deleted_at   DateTime?
+
+  creator  User?      @relation(fields: [created_by], references: [id], onDelete: SetNull)
+  tags     SentenceTag[]
+  words    SentenceWord[]
+  comments Comment[]
+  progress UserProgress[]
+}
+
+model Media {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  url         String
+  type        MediaType @default(image)
+  width       Int?
+  height      Int?
+  duration_ms Int?
+  uploaded_by String?  @db.Uuid
+  metadata    Json     @default("{}")
+  created_at  DateTime @default(now())
+
+  uploader User? @relation(fields: [uploaded_by], references: [id], onDelete: SetNull)
+}
+
+model Tag {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name        String   @unique
+  slug        String   @unique
+  description String?
+  created_at  DateTime @default(now())
+
+  sentence_tags SentenceTag[]
+  word_tags     WordTag[]
+}
+
+model SentenceTag {
+  sentence_id String  @db.Uuid
+  tag_id      String  @db.Uuid
+
+  sentence Sentence @relation(fields: [sentence_id], references: [id], onDelete: Cascade)
+  tag      Tag      @relation(fields: [tag_id], references: [id], onDelete: Cascade)
+
+  @@id([sentence_id, tag_id])
+}
+
+model WordTag {
+  word_id String @db.Uuid
+  tag_id  String @db.Uuid
+
+  word Word @relation(fields: [word_id], references: [id], onDelete: Cascade)
+  tag  Tag  @relation(fields: [tag_id], references: [id], onDelete: Cascade)
+
+  @@id([word_id, tag_id])
+}
+
+model SentenceWord {
+  sentence_id String @db.Uuid
+  word_id     String @db.Uuid
+  positions   Int[]
+
+  sentence Sentence @relation(fields: [sentence_id], references: [id], onDelete: Cascade)
+  word     Word     @relation(fields: [word_id], references: [id], onDelete: Cascade)
+
+  @@id([sentence_id, word_id])
+}
+
+model Vote {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id     String    @db.Uuid
+  target_type String
+  target_id   String    @db.Uuid
+  type        VoteType
+  created_at  DateTime  @default(now())
+
+  user User @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@unique([user_id, target_type, target_id])
+}
+
+model Star {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id    String   @db.Uuid
+  word_id    String   @db.Uuid
+  created_at DateTime @default(now())
+
+  user User @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  word Word @relation(fields: [word_id], references: [id], onDelete: Cascade)
+
+  @@unique([user_id, word_id])
+}
+
+model Comment {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  sentence_id      String?   @db.Uuid
+  parent_comment_id String?  @db.Uuid
+  user_id          String?   @db.Uuid
+  content          String
+  is_moderated     Boolean   @default(false)
+  is_hidden        Boolean   @default(false)
+  metadata         Json      @default("{}")
+  created_at       DateTime  @default(now())
+  updated_at       DateTime  @default(now())
+
+  sentence Sentence? @relation(fields: [sentence_id], references: [id], onDelete: Cascade)
+  parent   Comment?  @relation("CommentReplies", fields: [parent_comment_id], references: [id], onDelete: Cascade)
+  replies  Comment[] @relation("CommentReplies")
+  user     User?     @relation(fields: [user_id], references: [id], onDelete: SetNull)
+}
+
+model UserProgress {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id    String   @db.Uuid
+  word_id    String?  @db.Uuid
+  sentence_id String? @db.Uuid
+  action     String
+  details    Json     @default("{}")
+  created_at DateTime @default(now())
+
+  user     User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  word     Word?    @relation(fields: [word_id], references: [id], onDelete: SetNull)
+  sentence Sentence? @relation(fields: [sentence_id], references: [id], onDelete: SetNull)
+}
+
+model Report {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  reporter_id  String?  @db.Uuid
+  target_type  String
+  target_id    String   @db.Uuid
+  reason       String?
+  metadata     Json     @default("{}")
+  processed    Boolean  @default(false)
+  processed_by String?  @db.Uuid
+  processed_at DateTime?
+  
+  reporter  User? @relation("reports_reporter", fields: [reporter_id], references: [id], onDelete: SetNull)
+  processor User? @relation("Report_processor", fields: [processed_by], references: [id], onDelete: SetNull)
+}
+
+model AdminReview {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  item_type   String
+  item_id     String   @db.Uuid
+  reviewer_id String?  @db.Uuid
+  action_taken String?
+  notes       String?
+  created_at  DateTime @default(now())
+
+  reviewer User? @relation(fields: [reviewer_id], references: [id])
+}
+
+model Notification {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id    String   @db.Uuid
+  type       String?
+  payload    Json     @default("{}")
+  is_read    Boolean  @default(false)
+  created_at DateTime @default(now())
+
+  user User @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@index([user_id, is_read, created_at(sort: Desc)])
+}
+
+model LeaderboardSnapshot {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  period_start DateTime
+  period_end   DateTime
+  rankings   Json
+  created_at DateTime @default(now())
+}
+
+model AuditLog {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  entity_type String?
+  entity_id   String?  @db.Uuid
+  action      String?
+  actor_id    String?  @db.Uuid
+  payload     Json?
+  created_at  DateTime @default(now())
+
+  actor User? @relation("audit_actor", fields: [actor_id], references: [id])
+}
+
+model UserQuota {
+  user_id          String  @id @db.Uuid
+  daily_word_limit Int     @default(5)
+  daily_word_used  Int     @default(0)
+  last_reset       DateTime @default(dbgenerated("CURRENT_DATE"))
+
+  user User @relation(fields: [user_id], references: [id])
+}
